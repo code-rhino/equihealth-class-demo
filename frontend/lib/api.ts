@@ -157,6 +157,76 @@ export async function submitReading(
   return result;
 }
 
+// ──────────────────────────────────────────────────────────────
+//  STREAMING AI RESPONSE
+//  This function sends a reading to the streaming endpoint and
+//  processes Server-Sent Events (SSE) as they arrive.
+//
+//  SSE is a simple protocol: the server sends lines like
+//  "data: {json}\n\n" and we read them one at a time.
+//
+//  We use the browser's built-in ReadableStream API to read
+//  the response chunk by chunk — no special library needed.
+// ──────────────────────────────────────────────────────────────
+export async function submitReadingStream(
+  data: SensorReadingCreate,
+  onToken: (token: string) => void,
+  onDone: (prediction: PredictionRead) => void
+): Promise<void> {
+  log("client", "── submitReadingStream() called ──");
+  log("client", "Using SSE (Server-Sent Events) to stream AI response token by token");
+  log("client", `POST ${API_URL}/api/readings/stream`);
+
+  const res = await fetch(`${API_URL}/api/readings/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
+  if (!res.ok) {
+    log("client", `✗ Stream request failed with status ${res.status}`);
+    throw new Error("Failed to start streaming");
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("No response body");
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  log("client", "Reading SSE stream — tokens will arrive one at a time");
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+
+    // SSE events are separated by double newlines
+    const events = buffer.split("\n\n");
+    buffer = events.pop() || ""; // Keep incomplete event in buffer
+
+    for (const event of events) {
+      const line = event.trim();
+      if (!line.startsWith("data: ")) continue;
+
+      const jsonStr = line.slice(6); // Remove "data: " prefix
+      try {
+        const parsed = JSON.parse(jsonStr);
+        if (parsed.type === "token") {
+          onToken(parsed.token);
+        } else if (parsed.type === "done") {
+          log("client", "✓ Stream complete — prediction received");
+          log("client", `  Status: ${parsed.prediction.status}`);
+          onDone(parsed.prediction);
+        }
+      } catch {
+        log("client", "Failed to parse SSE event:", jsonStr);
+      }
+    }
+  }
+}
+
 export async function fetchReadings(
   equipmentId: string,
   limit = 20

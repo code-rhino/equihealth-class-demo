@@ -1,5 +1,6 @@
 import { fetchEquipment } from "@/lib/api";
 import EquipmentList from "@/components/EquipmentList";
+import DashboardRefresher from "@/components/DashboardRefresher";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,7 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-6">
+      <DashboardRefresher />
       <div>
         <h1 className="text-2xl font-bold text-text-primary">Dashboard</h1>
         <p className="text-text-secondary">

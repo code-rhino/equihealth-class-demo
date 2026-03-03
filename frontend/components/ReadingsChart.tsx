@@ -1,52 +1,91 @@
+"use client";
+
+// ──────────────────────────────────────────────────────────────
+//  RECHARTS LINE CHARTS
+//  We use three separate LineChart components — one per metric.
+//  Why not one chart? Because pressure (2000+ PSI) would flatten
+//  temperature (20-90°C) and vibration (0-12 mm/s) if they
+//  shared a Y-axis. Separate charts keep each metric readable.
+//
+//  "use client" is required because Recharts uses browser APIs
+//  (SVG rendering, mouse events for tooltips). Server Components
+//  can't do that — they only produce static HTML on the server.
+// ──────────────────────────────────────────────────────────────
+
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
 import type { SensorReadingRead } from "@/lib/api";
 
 interface ReadingsChartProps {
   readings: SensorReadingRead[];
 }
 
-function BarChart({
+// Format timestamp to a short readable string for X-axis labels
+function formatTime(dateStr: string): string {
+  const d = new Date(dateStr);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// One chart block for a single metric
+function MetricChart({
   label,
-  values,
-  maxVal,
+  dataKey,
   color,
+  data,
+  unit,
 }: {
   label: string;
-  values: { val: number; date: string }[];
-  maxVal: number;
+  dataKey: string;
   color: string;
+  data: Record<string, unknown>[];
+  unit: string;
 }) {
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="font-medium text-text-secondary">{label}</span>
-        <span className="text-text-secondary">
-          max: {maxVal.toFixed(1)}
-        </span>
+      <div className="mb-1 text-xs font-medium text-text-secondary">
+        {label}
       </div>
-      <div className="flex items-end gap-1" style={{ height: "80px" }}>
-        {values.map((v, i) => {
-          const pct = maxVal > 0 ? (v.val / maxVal) * 100 : 0;
-          return (
-            <div
-              key={i}
-              className="group relative flex-1"
-              style={{ height: "100%" }}
-            >
-              <div
-                className="absolute bottom-0 w-full rounded-t-sm transition-all"
-                style={{
-                  height: `${Math.max(pct, 2)}%`,
-                  backgroundColor: color,
-                  opacity: 0.7 + (i / values.length) * 0.3,
-                }}
-              />
-              <div className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-bg-primary px-1.5 py-0.5 text-xs text-text-primary opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
-                {v.val.toFixed(1)}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <ResponsiveContainer width="100%" height={100}>
+        <LineChart data={data}>
+          <XAxis
+            dataKey="time"
+            tick={{ fontSize: 10, fill: "#8b95a5" }}
+            axisLine={{ stroke: "#2a3348" }}
+            tickLine={false}
+          />
+          <YAxis
+            tick={{ fontSize: 10, fill: "#8b95a5" }}
+            axisLine={false}
+            tickLine={false}
+            width={45}
+          />
+          <Tooltip
+            contentStyle={{
+              backgroundColor: "#1e2538",
+              border: "1px solid #2a3348",
+              borderRadius: "8px",
+              fontSize: "12px",
+              color: "#e1e5eb",
+            }}
+            formatter={(value: number) => [`${value.toFixed(1)} ${unit}`, label]}
+            labelFormatter={(label: string) => `Time: ${label}`}
+          />
+          <Line
+            type="monotone"
+            dataKey={dataKey}
+            stroke={color}
+            strokeWidth={2}
+            dot={{ r: 3, fill: color }}
+            activeDot={{ r: 5, fill: color }}
+          />
+        </LineChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -60,48 +99,43 @@ export default function ReadingsChart({ readings }: ReadingsChartProps) {
     );
   }
 
-  // Show chronological order (oldest first)
-  const sorted = [...readings].reverse();
-
-  const temps = sorted.map((r) => ({
-    val: r.temperature_celsius,
-    date: r.recorded_at,
-  }));
-  const vibs = sorted.map((r) => ({
-    val: r.vibration_mm_s,
-    date: r.recorded_at,
-  }));
-  const pressures = sorted.map((r) => ({
-    val: r.pressure_psi,
-    date: r.recorded_at,
+  // Reverse to chronological order (oldest left → newest right)
+  // The API returns newest first, but charts read left-to-right
+  const data = [...readings].reverse().map((r) => ({
+    time: formatTime(r.recorded_at),
+    temperature: r.temperature_celsius,
+    vibration: r.vibration_mm_s,
+    pressure: r.pressure_psi,
   }));
 
-  const maxTemp = Math.max(...temps.map((t) => t.val), 100);
-  const maxVib = Math.max(...vibs.map((v) => v.val), 10);
-  const maxPressure = Math.max(...pressures.map((p) => p.val), 100);
+  console.log("[REACT] ReadingsChart rendering with Recharts");
+  console.log(`[REACT] ${data.length} data points, reversed to chronological order`);
 
   return (
-    <div className="space-y-5 rounded-lg border border-border bg-bg-card p-4">
+    <div className="space-y-4 rounded-lg border border-border bg-bg-card p-4">
       <h3 className="text-sm font-semibold text-text-primary">
         Sensor Trends
       </h3>
-      <BarChart
+      <MetricChart
         label="Temperature (°C)"
-        values={temps}
-        maxVal={maxTemp}
+        dataKey="temperature"
         color="#ef4444"
+        data={data}
+        unit="°C"
       />
-      <BarChart
+      <MetricChart
         label="Vibration (mm/s)"
-        values={vibs}
-        maxVal={maxVib}
+        dataKey="vibration"
         color="#eab308"
+        data={data}
+        unit="mm/s"
       />
-      <BarChart
+      <MetricChart
         label="Pressure (PSI)"
-        values={pressures}
-        maxVal={maxPressure}
+        dataKey="pressure"
         color="#3b82f6"
+        data={data}
+        unit="PSI"
       />
     </div>
   );

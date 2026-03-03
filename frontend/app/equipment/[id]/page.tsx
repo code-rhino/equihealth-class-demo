@@ -51,12 +51,21 @@ export default async function EquipmentDetailPage({
               {new Date(equipment.installed_date).toLocaleDateString()}
             </p>
           </div>
-          {latestPrediction && (
-            <PredictionBadge
-              status={latestPrediction.status}
-              confidence={latestPrediction.confidence}
-            />
-          )}
+          <div className="flex items-center gap-3">
+            {latestPrediction && (
+              <PredictionBadge
+                status={latestPrediction.status}
+                confidence={latestPrediction.confidence}
+              />
+            )}
+            <a
+              href={`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/equipment/${id}/export`}
+              download
+              className="rounded-lg border border-border bg-bg-card px-3 py-1.5 text-sm text-text-secondary transition-colors hover:bg-bg-input hover:text-text-primary"
+            >
+              Export CSV
+            </a>
+          </div>
         </div>
       </div>
 

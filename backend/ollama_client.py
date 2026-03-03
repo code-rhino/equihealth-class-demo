@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from collections.abc import AsyncGenerator
 
 import httpx
 
@@ -191,3 +192,97 @@ async def analyze_reading(
         return rule_based_fallback(
             temperature_celsius, vibration_mm_s, pressure_psi, operating_hours
         )
+
+
+# ──────────────────────────────────────────────────────────────
+#  STREAMING AI ANALYSIS
+#  This is the streaming version of analyze_reading(). Instead
+#  of waiting for the entire response, it yields individual
+#  tokens as they arrive from Ollama. This lets the frontend
+#  show text appearing word-by-word — like ChatGPT.
+#
+#  It's an "async generator" — a function that produces values
+#  over time using `yield` instead of `return`.
+#
+#  The flow:
+#  1. Send request to Ollama with stream=True
+#  2. Read response line by line (each line is a JSON object)
+#  3. Yield each token (piece of text) as a string
+#  4. After stream ends, parse the accumulated text as JSON
+#  5. Yield a final dict with {"done": True, "analysis": {...}}
+# ──────────────────────────────────────────────────────────────
+async def analyze_reading_stream(
+    equipment_type: str,
+    temperature_celsius: float,
+    vibration_mm_s: float,
+    pressure_psi: float,
+    operating_hours: float,
+    recent_readings: list[dict] | None = None,
+) -> AsyncGenerator[str | dict, None]:
+    prompt = ANALYSIS_PROMPT.format(
+        equipment_type=equipment_type,
+        temperature_celsius=temperature_celsius,
+        vibration_mm_s=vibration_mm_s,
+        pressure_psi=pressure_psi,
+        operating_hours=operating_hours,
+        recent_readings=format_recent_readings(recent_readings or []),
+    )
+
+    logger.info("[OLLAMA STREAM] ── Streaming AI Analysis ──")
+    logger.info(f"[OLLAMA STREAM] Sending request with stream=True")
+    logger.info(f"[OLLAMA STREAM] Tokens will arrive one at a time and be forwarded to the browser")
+
+    try:
+        accumulated = ""
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            async with client.stream(
+                "POST",
+                OLLAMA_URL,
+                json={
+                    "model": "llama3.2",
+                    "prompt": prompt,
+                    "format": "json",
+                    "stream": True,
+                },
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    token = chunk.get("response", "")
+                    if token:
+                        accumulated += token
+                        yield token  # Send token to frontend immediately
+                    if chunk.get("done", False):
+                        break
+
+        logger.info(f"[OLLAMA STREAM] Stream complete — accumulated {len(accumulated)} characters")
+        logger.info(f"[OLLAMA STREAM] Parsing accumulated text as JSON...")
+
+        # Parse the full accumulated response
+        analysis = json.loads(accumulated)
+
+        # Same validation as the non-streaming version
+        valid_statuses = {"healthy", "warning", "critical"}
+        if analysis.get("status") not in valid_statuses:
+            analysis["status"] = "warning"
+        confidence = float(analysis.get("confidence", 0.5))
+        analysis["confidence"] = max(0.0, min(1.0, confidence))
+        if not analysis.get("reasoning"):
+            analysis["reasoning"] = "Analysis completed."
+        if not analysis.get("recommended_action"):
+            analysis["recommended_action"] = "Continue monitoring."
+
+        logger.info(f"[OLLAMA STREAM] Parsed result: status={analysis['status']}, confidence={analysis['confidence']:.0%}")
+        yield {"done": True, "analysis": analysis}
+
+    except Exception as e:
+        logger.info(f"[OLLAMA STREAM] ✗ Streaming failed: {e}")
+        logger.info("[OLLAMA STREAM] Falling back to rule-based analysis")
+        fallback = rule_based_fallback(
+            temperature_celsius, vibration_mm_s, pressure_psi, operating_hours
+        )
+        # Yield the fallback reasoning as a single chunk, then the done signal
+        yield fallback["reasoning"]
+        yield {"done": True, "analysis": fallback}

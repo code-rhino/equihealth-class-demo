@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { EquipmentRead, SensorReadingCreate } from "@/lib/api";
-import { submitReading } from "@/lib/api";
+import { submitReading, submitReadingStream } from "@/lib/api";
 
 interface ReadingFormProps {
   equipmentId?: string;
@@ -20,6 +20,8 @@ export default function ReadingForm({
   const [selectedEquipment, setSelectedEquipment] = useState(
     equipmentId || ""
   );
+  const [useStreaming, setUseStreaming] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
 
   // This log runs every time React re-renders this component
   console.log("[REACT] ReadingForm rendered. loading =", loading, "— React re-renders whenever state changes (useState)");
@@ -44,19 +46,39 @@ export default function ReadingForm({
     console.log("[REACT] Parsed form data:", data);
     console.log("[REACT] Setting loading=true → React will re-render and show the spinner");
     setLoading(true);
+    setStreamingText("");
 
     try {
-      console.log("[REACT] Calling submitReading() → this sends a POST request to FastAPI");
-      console.log("[REACT] The 'await' keyword pauses here until the server responds");
-      console.log("[REACT] (The spinner keeps spinning because React already re-rendered)");
+      if (useStreaming) {
+        // ── Streaming path ──
+        // Tokens arrive one at a time and we append them to streamingText.
+        // The user sees the AI "typing" its response in real time.
+        console.log("[REACT] Using streaming mode — tokens will appear word by word");
+        await submitReadingStream(
+          data,
+          (token) => {
+            setStreamingText((prev) => prev + token);
+          },
+          () => {
+            console.log("[REACT] Stream complete — calling onSuccess()");
+            onSuccess?.();
+          }
+        );
+      } else {
+        // ── Regular path (unchanged) ──
+        console.log("[REACT] Calling submitReading() → this sends a POST request to FastAPI");
+        console.log("[REACT] The 'await' keyword pauses here until the server responds");
+        console.log("[REACT] (The spinner keeps spinning because React already re-rendered)");
 
-      await submitReading(data);
+        await submitReading(data);
 
-      console.log("[REACT] ✓ API call succeeded!");
-      console.log("[REACT] Calling onSuccess() → this triggers router.refresh()");
-      console.log("[REACT] router.refresh() tells Next.js to re-fetch the server component data");
-      console.log("[REACT] (The page will re-render with the new reading, without a full page reload)");
-      onSuccess?.();
+        console.log("[REACT] ✓ API call succeeded!");
+        console.log("[REACT] Calling onSuccess() → this triggers router.refresh()");
+        console.log("[REACT] router.refresh() tells Next.js to re-fetch the server component data");
+        console.log("[REACT] (The page will re-render with the new reading, without a full page reload)");
+        onSuccess?.();
+      }
+
       (e.target as HTMLFormElement).reset();
       if (!equipmentId) setSelectedEquipment("");
     } catch {
@@ -150,6 +172,17 @@ export default function ReadingForm({
         </div>
       </div>
 
+      {/* ── Streaming toggle ── */}
+      <label className="flex items-center gap-2 text-sm text-text-secondary">
+        <input
+          type="checkbox"
+          checked={useStreaming}
+          onChange={(e) => setUseStreaming(e.target.checked)}
+          className="rounded border-border"
+        />
+        Stream AI response (watch the AI think in real time)
+      </label>
+
       {error && (
         <p className="text-sm text-status-critical">{error}</p>
       )}
@@ -162,12 +195,25 @@ export default function ReadingForm({
         {loading ? (
           <span className="flex items-center justify-center gap-2">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-            Analyzing with AI...
+            {useStreaming ? "Streaming AI response..." : "Analyzing with AI..."}
           </span>
         ) : (
           "Submit Reading"
         )}
       </button>
+
+      {/* ── Streaming text display ── */}
+      {streamingText && (
+        <div className="rounded-lg border border-border bg-bg-primary p-3 font-mono text-sm text-text-primary">
+          <div className="mb-1 text-xs text-text-secondary">AI Response (streaming):</div>
+          <div className="whitespace-pre-wrap">
+            {streamingText}
+            {loading && (
+              <span className="inline-block h-4 w-1.5 animate-pulse bg-accent" />
+            )}
+          </div>
+        </div>
+      )}
     </form>
   );
 }
